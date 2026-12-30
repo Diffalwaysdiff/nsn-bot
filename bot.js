@@ -1,8 +1,14 @@
 require('dotenv').config();
 const {
-  Client, GatewayIntentBits, EmbedBuilder,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  ChannelType, PermissionFlagsBits
+  Client,
+  GatewayIntentBits,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  PermissionFlagsBits,
+  OverwriteType
 } = require('discord.js');
 const express = require('express');
 const cors = require('cors');
@@ -12,12 +18,12 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-/* ===== HEALTH CHECK ===== */
+/* ================= HEALTH CHECK ================= */
 app.get('/', (req, res) => {
   res.json({ status: 'ok', bot: client.user ? client.user.tag : 'offline' });
 });
 
-/* ===== DEBUG: CEK VARIABEL ENV ===== */
+/* ================= DEBUG ENV ================= */
 app.get('/debug', (req, res) => {
   res.json({
     guildId: process.env.GUILD_ID || 'undefined',
@@ -31,7 +37,7 @@ app.get('/debug', (req, res) => {
   });
 });
 
-/* ===== OAUTH2: Tukar code → user Discord ===== */
+/* ================= OAUTH2 DISCORD ================= */
 app.post('/oauth/discord', async (req, res) => {
   try {
     const { code } = req.body;
@@ -49,8 +55,13 @@ app.post('/oauth/discord', async (req, res) => {
       }),
     });
     const tokenData = await tokenRes.json();
+
     if (!tokenData.access_token) {
-      return res.status(400).json({ ok: false, error: 'Token gagal', detail: tokenData });
+      return res.status(400).json({
+        ok: false,
+        error: 'Token gagal',
+        detail: tokenData,
+      });
     }
 
     const userRes = await fetch('https://discord.com/api/users/@me', {
@@ -73,7 +84,7 @@ app.post('/oauth/discord', async (req, res) => {
   }
 });
 
-/* ===== TIKET: Buat channel privat per transaksi ===== */
+/* ================= BUAT TIKET PRIVAT ================= */
 app.post('/ticket', async (req, res) => {
   try {
     const { id, buyer, address, proof, note, items, total, discordUserId } = req.body;
@@ -82,24 +93,26 @@ app.post('/ticket', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'discordUserId wajib' });
     }
     if (!process.env.GUILD_ID) {
-      return res.status(500).json({ ok: false, error: 'GUILD_ID belum diatur di Railway Variables' });
+      return res.status(500).json({ ok: false, error: 'GUILD_ID belum diatur' });
     }
     if (!process.env.TICKET_CATEGORY_ID) {
-      return res.status(500).json({ ok: false, error: 'TICKET_CATEGORY_ID belum diatur di Railway Variables' });
+      return res.status(500).json({ ok: false, error: 'TICKET_CATEGORY_ID belum diatur' });
     }
     if (!process.env.ADMIN_ROLE_ID) {
-      return res.status(500).json({ ok: false, error: 'ADMIN_ROLE_ID belum diatur di Railway Variables' });
+      return res.status(500).json({ ok: false, error: 'ADMIN_ROLE_ID belum diatur' });
     }
 
-    const guild = client.guilds.cache.get(process.env.GUILD_ID);
+    // Pastikan guild ter-fetch dan ter-cache
+    const guild = await client.guilds.fetch(process.env.GUILD_ID);
     if (!guild) {
-      return res.status(500).json({ ok: false, error: 'Guild tidak ditemukan. Cek GUILD_ID dan pastikan bot ada di server.' });
+      return res.status(500).json({ ok: false, error: 'Guild tidak ditemukan' });
     }
 
-    // Pastikan kategori benar-benar ada
-    const category = guild.channels.cache.get(process.env.TICKET_CATEGORY_ID);
+    // Pastikan category ada
+    const category = guild.channels.cache.get(process.env.TICKET_CATEGORY_ID)
+      || await guild.channels.fetch(process.env.TICKET_CATEGORY_ID).catch(() => null);
     if (!category) {
-      return res.status(500).json({ ok: false, error: 'Kategori tidak ditemukan. Cek TICKET_CATEGORY_ID.' });
+      return res.status(500).json({ ok: false, error: 'Kategori tidak ditemukan' });
     }
 
     const itemLines = items
@@ -122,14 +135,25 @@ app.post('/ticket', async (req, res) => {
       .setTimestamp();
 
     const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`confirm_${id}`).setLabel('✅ Konfirmasi').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(`cancel_${id}`).setLabel('❌ Tolak').setStyle(ButtonStyle.Danger)
+      new ButtonBuilder()
+        .setCustomId(`confirm_${id}`)
+        .setLabel('✅ Konfirmasi')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`cancel_${id}`)
+        .setLabel('❌ Tolak')
+        .setStyle(ButtonStyle.Danger)
     );
 
     const overwrites = [
-      { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+      {
+        id: guild.roles.everyone.id,
+        type: OverwriteType.Role,
+        deny: [PermissionFlagsBits.ViewChannel],
+      },
       {
         id: process.env.ADMIN_ROLE_ID,
+        type: OverwriteType.Role,
         allow: [
           PermissionFlagsBits.ViewChannel,
           PermissionFlagsBits.SendMessages,
@@ -138,6 +162,7 @@ app.post('/ticket', async (req, res) => {
       },
       {
         id: discordUserId,
+        type: OverwriteType.Member,
         allow: [
           PermissionFlagsBits.ViewChannel,
           PermissionFlagsBits.SendMessages,
@@ -146,6 +171,7 @@ app.post('/ticket', async (req, res) => {
       },
       {
         id: client.user.id,
+        type: OverwriteType.Member,
         allow: [
           PermissionFlagsBits.ViewChannel,
           PermissionFlagsBits.SendMessages,
@@ -174,9 +200,10 @@ app.post('/ticket', async (req, res) => {
   }
 });
 
-/* ===== TOMBOL KONFIRMASI / TOLAK ===== */
+/* ================= TOMBOL KONFIRMASI / TOLAK ================= */
 client.on('interactionCreate', async (i) => {
   if (!i.isButton()) return;
+
   const parts = i.customId.split('_');
   const action = parts[0];
   const id = parts.slice(1).join('_');
