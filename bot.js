@@ -246,6 +246,15 @@ app.post('/ticket', async (req, res) => {
 client.on('interactionCreate', async (i) => {
   if (!i.isButton()) return;
 
+  // Cek apakah yang klik adalah Admin
+  const isAdmin = i.member && i.member.roles && i.member.roles.cache.has(process.env.ADMIN_ROLE_ID);
+  if (!isAdmin) {
+    return i.reply({
+      content: '❌ Hanya admin yang dapat mengonfirmasi atau menolak pesanan.',
+      ephemeral: true
+    });
+  }
+
   const parts = i.customId.split('_');
   const action = parts[0];
   const id = parts.slice(1).join('_');
@@ -257,7 +266,7 @@ client.on('interactionCreate', async (i) => {
         ? `✅ **${id}** dikonfirmasi oleh <@${i.user.id}>`
         : `❌ **${id}** ditolak oleh <@${i.user.id}>`,
       embeds: i.message.embeds,
-      components: [],
+      components: [], // tombol hilang setelah dikonfirmasi/ditolak
     });
   } catch (err) {
     console.error('Error update tombol:', err);
