@@ -32,9 +32,36 @@ app.get('/debug', (req, res) => {
     clientId: process.env.DISCORD_CLIENT_ID ? 'set' : 'undefined',
     clientSecret: process.env.DISCORD_CLIENT_SECRET ? 'set' : 'undefined',
     redirectUri: process.env.OAUTH_REDIRECT_URI || 'undefined',
+    inviteUrl: process.env.DISCORD_INVITE_URL || 'undefined',
     botReady: client.isReady(),
     botTag: client.user ? client.user.tag : 'offline',
   });
+});
+
+/* ================= CEK MEMBER SERVER ================= */
+app.get('/check-member/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const guild = await client.guilds.fetch(process.env.GUILD_ID);
+    if (!guild) return res.status(500).json({ ok: false, error: 'Guild tidak ditemukan' });
+
+    let member = null;
+    try {
+      member = await guild.members.fetch(userId);
+    } catch (e) {
+      member = null;
+    }
+
+    res.json({
+      ok: true,
+      inServer: !!member,
+      username: member ? member.user.username : null,
+      inviteUrl: process.env.DISCORD_INVITE_URL || 'https://discord.gg/7jT85CwuHu'
+    });
+  } catch (err) {
+    console.error('check-member error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 /* ================= OAUTH2 DISCORD ================= */
@@ -102,13 +129,28 @@ app.post('/ticket', async (req, res) => {
       return res.status(500).json({ ok: false, error: 'ADMIN_ROLE_ID belum diatur' });
     }
 
-    // Pastikan guild ter-fetch dan ter-cache
     const guild = await client.guilds.fetch(process.env.GUILD_ID);
     if (!guild) {
       return res.status(500).json({ ok: false, error: 'Guild tidak ditemukan' });
     }
 
-    // Pastikan category ada
+    // Cek member sudah join server
+    let member;
+    try {
+      member = await guild.members.fetch(discordUserId);
+    } catch (e) {
+      member = null;
+    }
+
+    if (!member) {
+      return res.status(400).json({
+        ok: false,
+        error: 'NOT_IN_SERVER',
+        message: 'Kamu belum masuk ke server Discord NSN. Silakan join server terlebih dahulu sebelum membuat tiket.',
+        inviteUrl: process.env.DISCORD_INVITE_URL || 'https://discord.gg/7jT85CwuHu'
+      });
+    }
+
     const category = guild.channels.cache.get(process.env.TICKET_CATEGORY_ID)
       || await guild.channels.fetch(process.env.TICKET_CATEGORY_ID).catch(() => null);
     if (!category) {
